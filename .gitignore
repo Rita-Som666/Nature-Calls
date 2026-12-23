@@ -1,0 +1,9 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+*.translation
+.import/
+.mono/
+data_*/
+mono_crash.*.json
+Thumbs.db

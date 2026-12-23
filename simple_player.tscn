@@ -1,0 +1,72 @@
+[gd_scene format=3 uid="uid://ddcdabqhqgpbp"]
+
+[ext_resource type="Texture2D" uid="uid://b3bdow2qii24s" path="res://icon.svg" id="1_4t3s7"]
+[ext_resource type="Script" uid="uid://cum653ekx8nlm" path="res://simple_player.gd" id="1_wtip5"]
+[ext_resource type="Script" uid="uid://sdml5ms8daws" path="res://shoulder.gd" id="2_alr1p"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_h7qnc"]
+resource_local_to_scene = true
+size = Vector2(10, 2)
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_hu7xv"]
+resource_local_to_scene = true
+size = Vector2(10, 2)
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_7je0d"]
+size = Vector2(6.25, 14)
+
+[node name="SimplePlayer" type="CharacterBody2D" unique_id=1945866322]
+script = ExtResource("1_wtip5")
+rotation_rate = 1.5
+max_speed = 130.0
+acceleration = 200.0
+
+[node name="RightShoulder" type="Marker2D" parent="." unique_id=2862805 node_paths=PackedStringArray("collider")]
+position = Vector2(0, 7)
+script = ExtResource("2_alr1p")
+min_angle = -60.0
+max_angle = 160.0
+collider = NodePath("../RightArm")
+
+[node name="Line2D" type="Line2D" parent="RightShoulder" unique_id=194966068]
+points = PackedVector2Array(0, 0, 10, 0)
+width = 1.5
+
+[node name="Palm" type="Marker2D" parent="RightShoulder" unique_id=235858853]
+position = Vector2(10, 0)
+
+[node name="LeftShoulder" type="Marker2D" parent="." unique_id=1864187131 node_paths=PackedStringArray("collider")]
+position = Vector2(0, -7)
+script = ExtResource("2_alr1p")
+min_angle = -160.0
+max_angle = 60.0
+collider = NodePath("../LeftArm")
+
+[node name="Line2D" type="Line2D" parent="LeftShoulder" unique_id=1142108038]
+points = PackedVector2Array(0, 0, 10, 0)
+width = 1.5
+
+[node name="Palm" type="Marker2D" parent="LeftShoulder" unique_id=1988662996]
+position = Vector2(10, 0)
+
+[node name="Camera2D" type="Camera2D" parent="." unique_id=1613976269]
+rotation = 1.5707964
+ignore_rotation = false
+zoom = Vector2(8, 8)
+
+[node name="Sprite2D" type="Sprite2D" parent="." unique_id=789979347]
+position = Vector2(-2.401937e-07, 0.040610433)
+rotation = 1.5707964
+scale = Vector2(0.10835355, 0.048072774)
+texture = ExtResource("1_4t3s7")
+
+[node name="RightArm" type="CollisionShape2D" parent="." unique_id=361677488]
+position = Vector2(5, 7)
+shape = SubResource("RectangleShape2D_h7qnc")
+
+[node name="LeftArm" type="CollisionShape2D" parent="." unique_id=1559551416]
+position = Vector2(5, -7)
+shape = SubResource("RectangleShape2D_hu7xv")
+
+[node name="Body" type="CollisionShape2D" parent="." unique_id=1260917912]
+shape = SubResource("RectangleShape2D_7je0d")
