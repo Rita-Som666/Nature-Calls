@@ -17,8 +17,9 @@ extends CharacterBody2D
 
 func _physics_process(delta: float) -> void:
 	grab_arms()
+	var angular_velocity = get_movement_rotation() * rotation_rate
 	movement_body(delta)
-	apply_movement_constraints(delta)
+	apply_movement_constraints(angular_velocity, delta)
 	move_and_slide()
 	movement_arms(delta)
 
@@ -31,7 +32,6 @@ func get_movement_rotation() -> float:
 	return Input.get_axis("TurnLeft", "TurnRight")
 
 func movement_body(delta: float) -> void:
-	rotation += get_movement_rotation() * rotation_rate * delta
 	var direction = get_movement_direction().rotated(rotation)
 	var target_velocity = direction * max_speed
 	velocity = velocity.move_toward(target_velocity, acceleration * delta)
@@ -107,101 +107,127 @@ func place_arm_collider(shoulder: Shoulder, _delta: float) -> void:
 	shoulder.collider.shape.size.x = col_length
 	shoulder.collider.global_position = shoulder.global_position + Vector2.RIGHT.rotated(shoulder.global_rotation) * (col_length * 0.5)
 
-func apply_movement_constraints(delta: float) -> void:
+func apply_movement_constraints(angular_velocity: float, delta: float) -> void:
+	var predicted_global_rotation = global_rotation + angular_velocity * delta
 	var shoulders = [left_shoulder, right_shoulder]
-	var rot_step = get_movement_rotation() * rotation_rate * delta
-	var prev_rot = rotation - rot_step
-	var body_center: Vector2 = $Body.position
-	var body_half_size: Vector2 = $Body.shape.size * 0.5
-	
-	# 1. Revert rotation step if it pushes any locked shoulder past reach, angle limits, or into the body
+	var can_rotate = true
 	for shoulder in shoulders:
-		if not shoulder.locked:
-			continue
-		var target_pos = shoulder.locked_target_global_position
-		var prev_shoulder_pos = global_position + shoulder.position.rotated(prev_rot)
-		var prev_v = (target_pos - prev_shoulder_pos).rotated(-prev_rot)
-		var next_v = (target_pos - shoulder.global_position).rotated(-rotation)
-		
-		var mid = (shoulder.min_angle + shoulder.max_angle) * 0.5
-		var half_span = (shoulder.max_angle - shoulder.min_angle) * 0.5
-		var prev_ang_err = abs(wrapf(prev_v.angle() - mid, -PI, PI))
-		var next_ang_err = abs(wrapf(next_v.angle() - mid, -PI, PI))
-		
-		var half_extents = body_half_size + Vector2.ONE * (shoulder.collider.shape.size.y * 0.5)
-		var min_b = body_center - half_extents
-		var max_b = body_center + half_extents
-		var next_local_target = (target_pos - global_position).rotated(-rotation)
-		var inside_body = next_local_target.x > min_b.x and next_local_target.x < max_b.x and next_local_target.y > min_b.y and next_local_target.y < max_b.y
-		
-		var out_of_reach = next_v.length() > arm_max_reach and next_v.length() > prev_v.length()
-		var out_of_angle = next_ang_err > half_span and next_ang_err > prev_ang_err
-		
-		if out_of_reach or out_of_angle or inside_body:
-			rotation = prev_rot
-			var direction = get_movement_direction().rotated(rotation)
-			velocity = velocity.move_toward(direction * max_speed, acceleration * delta)
+		if shoulder.locked and not is_predicted_rotation_valid(shoulder, predicted_global_rotation):
+			can_rotate = false
 			break
-
-	# 2. Project velocity against angle rays, max reach, and body-to-palm clearance
+	if can_rotate:
+		rotation += angular_velocity * delta
+		velocity = velocity.rotated(angular_velocity * delta)
 	for i in 2:
 		for shoulder in shoulders:
 			if not shoulder.locked:
 				continue
-			var target_pos = shoulder.locked_target_global_position
-			var next_shoulder_pos = shoulder.global_position + velocity * delta
-			var next_v = (target_pos - next_shoulder_pos).rotated(-rotation)
-			
-			# Angle rays
-			var mid = (shoulder.min_angle + shoulder.max_angle) * 0.5
-			var half_span = (shoulder.max_angle - shoulder.min_angle) * 0.5
-			var angle_offset = wrapf(next_v.angle() - mid, -PI, PI)
-			
-			if angle_offset > half_span:
-				var forbidden_dir = Vector2.RIGHT.rotated(rotation + shoulder.max_angle - PI * 0.5)
-				velocity -= forbidden_dir * max(0.0, velocity.dot(forbidden_dir))
-			elif angle_offset < -half_span:
-				var forbidden_dir = Vector2.RIGHT.rotated(rotation + shoulder.min_angle + PI * 0.5)
-				velocity -= forbidden_dir * max(0.0, velocity.dot(forbidden_dir))
-				
-			# Max reach
-			next_shoulder_pos = shoulder.global_position + velocity * delta
-			var from_target = next_shoulder_pos - target_pos
-			if from_target.length() > arm_max_reach:
-				var outward_dir = from_target.normalized()
-				velocity -= outward_dir * max(0.0, velocity.dot(outward_dir))
-				
-			# Body-to-palm clearance (prevents walking over an anchored palm)
-			var half_extents = body_half_size + Vector2.ONE * (shoulder.collider.shape.size.y * 0.5)
-			var min_b = body_center - half_extents
-			var max_b = body_center + half_extents
-			var next_local_target = (target_pos - (global_position + velocity * delta)).rotated(-rotation)
-			
-			if next_local_target.x > min_b.x and next_local_target.x < max_b.x and next_local_target.y > min_b.y and next_local_target.y < max_b.y:
-				var dist_left = next_local_target.x - min_b.x
-				var dist_right = max_b.x - next_local_target.x
-				var dist_top = next_local_target.y - min_b.y
-				var dist_bottom = max_b.y - next_local_target.y
-				
-				var local_push_dir: Vector2
-				if min(dist_left, dist_right) < min(dist_top, dist_bottom):
-					local_push_dir = Vector2.LEFT if dist_left < dist_right else Vector2.RIGHT
-				else:
-					local_push_dir = Vector2.UP if dist_top < dist_bottom else Vector2.DOWN
-					
-				var world_forbidden_dir = local_push_dir.rotated(rotation)
-				velocity -= world_forbidden_dir * max(0.0, velocity.dot(world_forbidden_dir))
+			else:
+				velocity = get_body_clearance_velocity_vector(velocity, shoulder, delta)
+				velocity = get_angle_preserving_velocity_vector(velocity, shoulder, delta)
+				velocity = get_reach_preserving_velocity_vector(velocity, shoulder, delta)
 
 func is_palm_overlapping_character_body(global_point: Vector2, shoulder: Shoulder, test_body_global_position = null, test_body_global_rotation = null)->bool:
 	test_body_global_position = global_position if test_body_global_position == null else test_body_global_position
 	test_body_global_rotation = global_rotation if test_body_global_rotation == null else test_body_global_rotation
 	var character_body_half_extension = $Body.shape.size*0.5 + Vector2.ONE * (shoulder.collider.shape.size.y * 0.5)
-	var padded_character_body_max_bound = $Body.position + character_body_half_extension
-	var padded_character_body_min_bound = $Body.position - character_body_half_extension
+	var padded_character_body_max_boundary = $Body.position + character_body_half_extension
+	var padded_character_body_min_boundary = $Body.position - character_body_half_extension
 	var localised_global_point = (global_point-test_body_global_position).rotated(-test_body_global_rotation)
 	return (
-		padded_character_body_min_bound.x < localised_global_point.x and
-		localised_global_point.x < padded_character_body_max_bound.x and
-		padded_character_body_min_bound.y < localised_global_point.y and
-		localised_global_point.y < padded_character_body_max_bound.y
+		padded_character_body_min_boundary.x < localised_global_point.x and
+		localised_global_point.x < padded_character_body_max_boundary.x and
+		padded_character_body_min_boundary.y < localised_global_point.y and
+		localised_global_point.y < padded_character_body_max_boundary.y
 	)
+
+func get_body_clearance_velocity_vector(current_velocity: Vector2, shoulder: Shoulder, delta) -> Vector2:
+	var predicted_body_global_position = global_position + current_velocity * delta
+	if not is_palm_overlapping_character_body(shoulder.locked_target_global_position, shoulder, predicted_body_global_position, global_rotation):
+		return current_velocity
+	
+	var character_body_half_extension = $Body.shape.size * 0.5 + Vector2.ONE * (shoulder.collider.shape.size.y * 0.5)
+	var padded_character_body_max_bound = $Body.position + character_body_half_extension
+	var padded_character_body_min_bound = $Body.position - character_body_half_extension
+	var localised_global_point = (shoulder.locked_target_global_position - predicted_body_global_position).rotated(-global_rotation)
+	
+	var distance_to_left_side = localised_global_point.x - padded_character_body_min_bound.x
+	var distance_to_right_side = padded_character_body_max_bound.x - localised_global_point.x
+	var distance_to_top_side = localised_global_point.y - padded_character_body_min_bound.y
+	var distance_to_bottom_side = padded_character_body_max_bound.y - localised_global_point.y
+	
+	var blocked_x_axis_direction = Vector2.LEFT if distance_to_left_side < distance_to_right_side else Vector2.RIGHT
+	var blocked_y_axis_direction = Vector2.UP if distance_to_top_side < distance_to_bottom_side else Vector2.DOWN
+	
+	var minimum_x_axis_distance = min(distance_to_left_side, distance_to_right_side)
+	var minimum_y_axis_distance = min(distance_to_top_side, distance_to_bottom_side)
+	
+	var localised_blocked_movement_direction: Vector2
+	
+	if is_equal_approx(minimum_x_axis_distance, minimum_y_axis_distance):
+		localised_blocked_movement_direction = (blocked_x_axis_direction + blocked_y_axis_direction).normalized()
+	elif minimum_x_axis_distance < minimum_y_axis_distance:
+		localised_blocked_movement_direction = blocked_x_axis_direction
+	else:
+		localised_blocked_movement_direction = blocked_y_axis_direction
+	
+	var blocked_movement_direction = localised_blocked_movement_direction.rotated(global_rotation)
+	var outward_speed = max(0.0, current_velocity.dot(blocked_movement_direction))
+	return current_velocity - outward_speed * blocked_movement_direction
+
+func get_reach_preserving_velocity_vector(current_velocity: Vector2, shoulder: Shoulder, delta)->Vector2:
+	var predicted_shoulder_global_position = shoulder.global_position + current_velocity*delta
+	var predicted_palm_to_shoulder_displacement = predicted_shoulder_global_position-shoulder.locked_target_global_position
+	if predicted_palm_to_shoulder_displacement.length() <= arm_max_reach:
+		return current_velocity
+	else:
+		var displacement_vector_direction = predicted_palm_to_shoulder_displacement.normalized()
+		var outward_speed = max(0.0, current_velocity.dot(displacement_vector_direction))
+		return current_velocity-outward_speed*displacement_vector_direction
+
+func get_angle_preserving_velocity_vector(current_velocity: Vector2, shoulder: Shoulder, delta)->Vector2:
+	var predicted_shoulder_global_position = shoulder.global_position + current_velocity*delta
+	var predicted_shoulder_to_palm_displacement = shoulder.locked_target_global_position - predicted_shoulder_global_position
+	var localised_predicted_shoulder_to_palm_displacement = predicted_shoulder_to_palm_displacement.rotated(-global_rotation)
+	
+	var predicted_shoulder_angle = localised_predicted_shoulder_to_palm_displacement.angle()
+	
+	if (shoulder.min_angle <= predicted_shoulder_angle) and (predicted_shoulder_angle <= shoulder.max_angle):
+		return current_velocity
+	else:
+		var boundary_angle
+		var localised_boundary_projection_ray
+		var localised_ortogonal_boundary_direction
+		if predicted_shoulder_angle < shoulder.min_angle:
+			boundary_angle = shoulder.min_angle
+			localised_boundary_projection_ray = Vector2.RIGHT.rotated(boundary_angle)
+			localised_ortogonal_boundary_direction = -localised_boundary_projection_ray.orthogonal()
+		if predicted_shoulder_angle > shoulder.max_angle:
+			boundary_angle = shoulder.max_angle
+			localised_boundary_projection_ray = Vector2.RIGHT.rotated(boundary_angle)
+			localised_ortogonal_boundary_direction = localised_boundary_projection_ray.orthogonal()
+		var ortogonal_boundary_direction = localised_ortogonal_boundary_direction.rotated(global_rotation)
+		var outward_speed = max(0.0, current_velocity.dot(ortogonal_boundary_direction))
+		return current_velocity-outward_speed*ortogonal_boundary_direction
+
+func is_predicted_rotation_valid(shoulder: Shoulder, predicted_global_rotation: float)->bool:
+	var localised_current_palm_to_shoulder_displacement = (shoulder.locked_target_global_position - shoulder.global_position).rotated(-global_rotation)
+	var predicted_shoulder_global_position = global_position + shoulder.position.rotated(predicted_global_rotation)
+	var localised_predicted_palm_to_shoulder_displacement = (shoulder.locked_target_global_position - predicted_shoulder_global_position).rotated(-predicted_global_rotation)
+	
+	var is_palm_overlapping_body = is_palm_overlapping_character_body(shoulder.locked_target_global_position, shoulder, global_position, predicted_global_rotation)
+	
+	var current_palm_to_shoulder_distance = localised_current_palm_to_shoulder_displacement.length()
+	var predicted_palm_to_shoulder_distance = localised_predicted_palm_to_shoulder_displacement.length()
+	
+	var is_reach_worsened = (predicted_palm_to_shoulder_distance>current_palm_to_shoulder_distance) and (predicted_palm_to_shoulder_distance>arm_max_reach)
+	
+	var current_shoulder_angle = localised_current_palm_to_shoulder_displacement.angle()
+	var predicted_shoulder_angle = localised_predicted_palm_to_shoulder_displacement.angle()
+	
+	var current_angle_error = max(0.0, max(shoulder.min_angle - current_shoulder_angle, current_shoulder_angle - shoulder.max_angle))
+	var predicted_angle_error = max(0.0, max(shoulder.min_angle - predicted_shoulder_angle, predicted_shoulder_angle - shoulder.max_angle))
+	
+	var is_angle_worsened = (predicted_angle_error>current_angle_error) and (predicted_angle_error > 0.0)
+	
+	return not (is_palm_overlapping_body or is_reach_worsened or is_angle_worsened)
