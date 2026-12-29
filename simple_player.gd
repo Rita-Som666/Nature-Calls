@@ -46,11 +46,20 @@ func movement_arms(delta: float) -> void:
 
 func grab_arms() -> void:
 	if Input.is_action_just_pressed("GrabLeftArm"):
-		left_shoulder.locked_target_global_position = left_shoulder.palm.global_position
-		left_shoulder.locked = not left_shoulder.locked
+		if left_shoulder.locked:
+			left_shoulder.locked = false
+		elif left_shoulder.palm.position.x > arm_control_deadzone and not is_palm_overlapping_character_body(left_shoulder.palm.global_position, left_shoulder):
+			left_shoulder.locked_target_global_position = left_shoulder.palm.global_position
+			left_shoulder.locked = true
 	if Input.is_action_just_pressed("GrabRightArm"):
-		right_shoulder.locked_target_global_position = right_shoulder.palm.global_position
-		right_shoulder.locked = not right_shoulder.locked
+		if right_shoulder.locked:
+			right_shoulder.locked = false
+		elif right_shoulder.palm.position.x > arm_control_deadzone and not is_palm_overlapping_character_body(right_shoulder.palm.global_position, right_shoulder):
+			right_shoulder.locked_target_global_position = right_shoulder.palm.global_position
+			right_shoulder.locked = true
+
+		#if i make an AABB check_overlap function that returns a bool, I can use it as a check here to prevent
+		#arms grabing shit when under the main characters body
 
 func rotate_shoulder(shoulder: Shoulder, delta: float) -> void:
 	var localised_target = to_local(shoulder.locked_target_global_position) if shoulder.locked else get_local_mouse_position()
@@ -88,7 +97,7 @@ func scale_arm(shoulder: Shoulder, delta: float) -> void:
 		
 	shoulder.line.set_point_position(1, shoulder.palm.position)
 
-func place_arm_collider(shoulder: Shoulder, delta: float) -> void:
+func place_arm_collider(shoulder: Shoulder, _delta: float) -> void:
 	shoulder.collider.global_rotation = shoulder.global_rotation
 	
 	# Trim 1.0 pixel off the tip only while locked so it doesn't wedge into the wall
@@ -97,7 +106,6 @@ func place_arm_collider(shoulder: Shoulder, delta: float) -> void:
 	
 	shoulder.collider.shape.size.x = col_length
 	shoulder.collider.global_position = shoulder.global_position + Vector2.RIGHT.rotated(shoulder.global_rotation) * (col_length * 0.5)
-
 
 func apply_movement_constraints(delta: float) -> void:
 	var shoulders = [left_shoulder, right_shoulder]
@@ -183,3 +191,17 @@ func apply_movement_constraints(delta: float) -> void:
 					
 				var world_forbidden_dir = local_push_dir.rotated(rotation)
 				velocity -= world_forbidden_dir * max(0.0, velocity.dot(world_forbidden_dir))
+
+func is_palm_overlapping_character_body(global_point: Vector2, shoulder: Shoulder, test_body_global_position = null, test_body_global_rotation = null)->bool:
+	test_body_global_position = global_position if test_body_global_position == null else test_body_global_position
+	test_body_global_rotation = global_rotation if test_body_global_rotation == null else test_body_global_rotation
+	var character_body_half_extension = $Body.shape.size*0.5 + Vector2.ONE * (shoulder.collider.shape.size.y * 0.5)
+	var padded_character_body_max_bound = $Body.position + character_body_half_extension
+	var padded_character_body_min_bound = $Body.position - character_body_half_extension
+	var localised_global_point = (global_point-test_body_global_position).rotated(-test_body_global_rotation)
+	return (
+		padded_character_body_min_bound.x < localised_global_point.x and
+		localised_global_point.x < padded_character_body_max_bound.x and
+		padded_character_body_min_bound.y < localised_global_point.y and
+		localised_global_point.y < padded_character_body_max_bound.y
+	)
