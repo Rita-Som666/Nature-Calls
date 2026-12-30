@@ -26,7 +26,7 @@ func _physics_process(delta: float) -> void:
 func get_movement_direction() -> Vector2:
 	# X axis = Backward/Forward (assuming sprite faces Right)
 	# Y axis = Left/Right strafing
-	return Input.get_vector("Backward", "Forward", "Left", "Right")
+	return Input.get_vector("Backward", "Forward", "Left", "Right").normalized()
 
 func get_movement_rotation() -> float:
 	return Input.get_axis("TurnLeft", "TurnRight")
