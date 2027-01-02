@@ -2,6 +2,7 @@
 
 [ext_resource type="Texture2D" uid="uid://tr727t5rj3xi" path="res://Art/grayboxtiletexture.jpg" id="1_ig7tw"]
 [ext_resource type="PackedScene" uid="uid://ddcdabqhqgpbp" path="res://simple_player.tscn" id="2_0xm2m"]
+[ext_resource type="Script" uid="uid://cs1xgfskdsr4n" path="res://game_over.gd" id="3_h2yge"]
 
 [sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_0xm2m"]
 texture = ExtResource("1_ig7tw")
@@ -27,3 +28,32 @@ tile_set = SubResource("TileSet_hu7xv")
 [node name="SimplePlayer" parent="." unique_id=416259009 instance=ExtResource("2_0xm2m")]
 position = Vector2(112, 198)
 rotation = 4.712389
+
+[node name="Game over" type="CanvasLayer" parent="." unique_id=49874789]
+script = ExtResource("3_h2yge")
+
+[node name="until incontinence" type="Timer" parent="Game over" unique_id=31566534]
+process_mode = 1
+wait_time = 180.0
+one_shot = true
+autostart = true
+
+[node name="Fail" type="Panel" parent="Game over" unique_id=1613351327]
+process_mode = 3
+offset_right = 40.0
+offset_bottom = 40.0
+
+[node name="VBoxContainer" type="VBoxContainer" parent="Game over/Fail" unique_id=1369343089]
+layout_mode = 0
+offset_right = 40.0
+offset_bottom = 40.0
+
+[node name="restart" type="Button" parent="Game over/Fail/VBoxContainer" unique_id=779833343]
+layout_mode = 2
+
+[node name="main menu" type="Button" parent="Game over/Fail/VBoxContainer" unique_id=438300795]
+layout_mode = 2
+
+[connection signal="timeout" from="Game over/until incontinence" to="Game over" method="_on_until_incontinence_timeout"]
+[connection signal="pressed" from="Game over/Fail/VBoxContainer/restart" to="Game over" method="_on_restart_pressed"]
+[connection signal="pressed" from="Game over/Fail/VBoxContainer/main menu" to="Game over" method="_on_main_menu_pressed"]
