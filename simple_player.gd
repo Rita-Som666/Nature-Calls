@@ -9,6 +9,8 @@ extends CharacterBody2D
 @export var arm_control_deadzone = 2
 @export var arm_max_reach = 10
 @export var arm_extension_speed = 15
+@export var arm_tension_release_threshold = 2
+@export var arm_tension_recovery_speed = 4
 
 @onready var left_shoulder = $LeftShoulder
 @onready var right_shoulder = $RightShoulder
@@ -47,16 +49,16 @@ func movement_arms(delta: float) -> void:
 func grab_arms() -> void:
 	if Input.is_action_just_pressed("GrabLeftArm"):
 		if left_shoulder.locked:
-			left_shoulder.locked = false
+			left_shoulder.toggle_grip()
 		elif left_shoulder.palm.position.x > arm_control_deadzone and not is_palm_overlapping_character_body(left_shoulder.palm.global_position, left_shoulder):
 			left_shoulder.locked_target_global_position = left_shoulder.palm.global_position
-			left_shoulder.locked = true
+			left_shoulder.toggle_grip()
 	if Input.is_action_just_pressed("GrabRightArm"):
 		if right_shoulder.locked:
-			right_shoulder.locked = false
+			right_shoulder.toggle_grip()
 		elif right_shoulder.palm.position.x > arm_control_deadzone and not is_palm_overlapping_character_body(right_shoulder.palm.global_position, right_shoulder):
 			right_shoulder.locked_target_global_position = right_shoulder.palm.global_position
-			right_shoulder.locked = true
+			right_shoulder.toggle_grip()
 
 		#if i make an AABB check_overlap function that returns a bool, I can use it as a check here to prevent
 		#arms grabing shit when under the main characters body
@@ -110,22 +112,43 @@ func place_arm_collider(shoulder: Shoulder, _delta: float) -> void:
 func apply_movement_constraints(angular_velocity: float, delta: float) -> void:
 	var predicted_global_rotation = global_rotation + angular_velocity * delta
 	var shoulders = [left_shoulder, right_shoulder]
+	var constrained_velocities: Dictionary[Shoulder, Vector2] = {}
+	var constrained_angular_velocities: Dictionary[Shoulder, float] = {}
+	for shoulder in shoulders:
+		constrained_velocities[shoulder] = Vector2.ZERO
+		constrained_angular_velocities[shoulder] = 0.0
+
 	var can_rotate = true
 	for shoulder in shoulders:
 		if shoulder.locked and not is_predicted_rotation_valid(shoulder, predicted_global_rotation):
+			if is_predicted_rotation_reach_worsened(shoulder, predicted_global_rotation) or is_predicted_rotation_angle_worsened(shoulder, predicted_global_rotation):
+				constrained_angular_velocities[shoulder] += angular_velocity
 			can_rotate = false
-			break
+
 	if can_rotate:
 		rotation += angular_velocity * delta
 		velocity = velocity.rotated(angular_velocity * delta)
+
 	for i in 2:
 		for shoulder in shoulders:
 			if not shoulder.locked:
 				continue
-			else:
-				velocity = get_body_clearance_velocity_vector(velocity, shoulder, delta)
-				velocity = get_angle_preserving_velocity_vector(velocity, shoulder, delta)
-				velocity = get_reach_preserving_velocity_vector(velocity, shoulder, delta)
+			var preconstrained_shoulder_velocity = velocity
+			velocity = get_angle_preserving_velocity_vector(velocity, shoulder, delta)
+			velocity = get_reach_preserving_velocity_vector(velocity, shoulder, delta)
+			constrained_velocities[shoulder] += preconstrained_shoulder_velocity - velocity
+			velocity = get_body_clearance_velocity_vector(velocity, shoulder, delta)
+
+	for shoulder in shoulders:
+		if not shoulder.locked:
+			continue
+		var tension_this_frame = (constrained_velocities[shoulder].length() + abs(constrained_angular_velocities[shoulder]) * shoulder.palm.position.x) * delta
+		if tension_this_frame > 0.0:
+			shoulder.accumulated_tension += tension_this_frame
+		else:
+			shoulder.accumulated_tension = move_toward(shoulder.accumulated_tension, 0.0, arm_tension_recovery_speed * delta)
+		if shoulder.accumulated_tension >= arm_tension_release_threshold:
+			shoulder.toggle_grip()
 
 func is_palm_overlapping_character_body(global_point: Vector2, shoulder: Shoulder, test_body_global_position = null, test_body_global_rotation = null)->bool:
 	test_body_global_position = global_position if test_body_global_position == null else test_body_global_position
@@ -210,17 +233,20 @@ func get_angle_preserving_velocity_vector(current_velocity: Vector2, shoulder: S
 		var outward_speed = max(0.0, current_velocity.dot(ortogonal_boundary_direction))
 		return current_velocity-outward_speed*ortogonal_boundary_direction
 
-func is_predicted_rotation_valid(shoulder: Shoulder, predicted_global_rotation: float)->bool:
+func is_predicted_rotation_reach_worsened(shoulder: Shoulder, predicted_global_rotation: float) -> bool:
 	var localised_current_palm_to_shoulder_displacement = (shoulder.locked_target_global_position - shoulder.global_position).rotated(-global_rotation)
 	var predicted_shoulder_global_position = global_position + shoulder.position.rotated(predicted_global_rotation)
 	var localised_predicted_palm_to_shoulder_displacement = (shoulder.locked_target_global_position - predicted_shoulder_global_position).rotated(-predicted_global_rotation)
 	
-	var is_palm_overlapping_body = is_palm_overlapping_character_body(shoulder.locked_target_global_position, shoulder, global_position, predicted_global_rotation)
-	
 	var current_palm_to_shoulder_distance = localised_current_palm_to_shoulder_displacement.length()
 	var predicted_palm_to_shoulder_distance = localised_predicted_palm_to_shoulder_displacement.length()
 	
-	var is_reach_worsened = (predicted_palm_to_shoulder_distance>current_palm_to_shoulder_distance) and (predicted_palm_to_shoulder_distance>arm_max_reach)
+	return (predicted_palm_to_shoulder_distance > current_palm_to_shoulder_distance) and (predicted_palm_to_shoulder_distance > arm_max_reach)
+
+func is_predicted_rotation_angle_worsened(shoulder: Shoulder, predicted_global_rotation: float) -> bool:
+	var localised_current_palm_to_shoulder_displacement = (shoulder.locked_target_global_position - shoulder.global_position).rotated(-global_rotation)
+	var predicted_shoulder_global_position = global_position + shoulder.position.rotated(predicted_global_rotation)
+	var localised_predicted_palm_to_shoulder_displacement = (shoulder.locked_target_global_position - predicted_shoulder_global_position).rotated(-predicted_global_rotation)
 	
 	var current_shoulder_angle = localised_current_palm_to_shoulder_displacement.angle()
 	var predicted_shoulder_angle = localised_predicted_palm_to_shoulder_displacement.angle()
@@ -228,6 +254,11 @@ func is_predicted_rotation_valid(shoulder: Shoulder, predicted_global_rotation: 
 	var current_angle_error = max(0.0, max(shoulder.min_angle - current_shoulder_angle, current_shoulder_angle - shoulder.max_angle))
 	var predicted_angle_error = max(0.0, max(shoulder.min_angle - predicted_shoulder_angle, predicted_shoulder_angle - shoulder.max_angle))
 	
-	var is_angle_worsened = (predicted_angle_error>current_angle_error) and (predicted_angle_error > 0.0)
-	
-	return not (is_palm_overlapping_body or is_reach_worsened or is_angle_worsened)
+	return (predicted_angle_error > current_angle_error) and (predicted_angle_error > 0.0)
+
+func is_predicted_rotation_valid(shoulder: Shoulder, predicted_global_rotation: float) -> bool:
+	return not (
+	is_palm_overlapping_character_body(shoulder.locked_target_global_position, shoulder, global_position, predicted_global_rotation) or
+	is_predicted_rotation_angle_worsened(shoulder, predicted_global_rotation) or
+	is_predicted_rotation_reach_worsened(shoulder, predicted_global_rotation)
+	)
